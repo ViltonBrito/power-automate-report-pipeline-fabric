@@ -32,7 +32,7 @@ A implementação deste pipeline transformou radicalmente a eficiência operacio
 * **Foco em Inteligência e Estratégia:** Os analistas de BI foram liberados de tarefas operacionais repetitivas, dedicando sua jornada integralmente à **análise exploratória, geração de insights e apoio à tomada de decisão**.
 * **Atendimento sob Demanda Otimizado:** O esforço humano diário foi reduzido a quase zero, restringindo intervenções manuais exclusivamente a downloads pontuais de exceção.
 * **Governança, Rastreabilidade e Transparência:** Garantia de ingestão pontual no **Microsoft Fabric** com validação prévia de integridade (prevenção de arquivos corrompidos ou vazios). Toda a equipe possui visibilidade em tempo real via **SharePoint List**, acompanhando se cada relatório foi processado com êxito, se houve falha de execução ou se a base veio vazia da origem.
-* 
+
 ---
 
 ## 🏗️ Arquitetura e Fluxo da Solução (Mermaid Diagram)
