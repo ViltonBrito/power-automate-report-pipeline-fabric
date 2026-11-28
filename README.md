@@ -42,89 +42,63 @@ A implementação deste pipeline transformou radicalmente a eficiência operacio
 ## 🏗️ Arquitetura e Fluxo da Solução
 
 ```mermaid
-graph TD
-    %% --- PRÉ-REQUISITOS E INÍCIO ---
-    Pre1[Pré-requisito: Pasta de Downloads Vazia] -.-> A
-    Pre2[Pré-requisito: Sessão Ativa no Portal IBM] -.-> A
-    A[Início do Fluxo Desktop PAD] --> B[Ler Fila no SharePoint - GetItems]
-    B --> C1{Modo Prioridade Ativo?}
-    
-    C1 -- SIM --> C2{Loop Prioritário: EstaEmUso = EXECUTAR}
-    C1 -- NÃO --> C3{Loop Padrão: Todos os Relatórios}
-    
-    C2 -- Encontrou Item --> D
-    C2 -- Fim da Lista --> Z([Fim do Processamento])
-    
-    C3 -- Fim da Fila --> Z
-    C3 -- Próximo Item --> D{Validação 1: Está em Uso?}
+flowchart TD
+    %% --- INÍCIO CENTRALIZADO ---
+    Pre[Pré-requisitos: Pasta de Downloads Vazia + Sessão Ativa no Portal IBM] -.-> A
+    A([Início do Fluxo Desktop - PAD]) --> B[Ler Fila no SharePoint - GetItems]
+    B --> C{Modo Prioridade Ativo?}
+
+    C -- SIM --> C2[Filtrar: EstaEmUso = EXECUTAR]
+    C -- NÃO --> C3[Percorrer Fila Padrão]
+    C2 --> D{Validação 1: Está em Uso?}
+    C3 --> D
 
     %% --- VALIDAÇÕES DE ESTADO E PRAZO ---
-    D -- NÃO --> D2[Status: Não Está Em Uso]
-    D2 --> U[Atualizar Item no SharePoint - PatchItem]
-    
-    D -- SIM ou EXECUTAR --> E{Validação 2: É Mensal e Fora da Janela?}
-    E -- Fora do Prazo --> RLoop
-    E -- No Prazo ou Diário --> F[Mapear Arquivos Locais na Pasta]
+    D -- NÃO --> D2[Status: Não Está Em Uso] --> U
+    D -- SIM / EXECUTAR --> E{Validação 2: Mensal fora da janela?}
+    E -- SIM: Ignora --> FimLoop([Próximo Item / Fim])
+    E -- NÃO --> F[Mapear Arquivos + Abrir Navegador na URL]
 
     %% --- DOWNLOAD E MONITORAMENTO (RPA) ---
-    F --> G[Abrir Navegador Minimizado na URL Parametrizada]
-    G --> G1{Validação OCR: Erro de Conexão / Queda?}
-    G1 -- SIM: ERR_NAME_NOT_RESOLVED --> G2[Subfluxo: Alerta no Teams + Status Erro]
-    G2 --> G3[Fechar Navegador]
-    G3 --> U
+    F --> G1{OCR: Erro de Conexão?}
+    G1 -- SIM --> G2[Alerta no Teams + Status Erro] --> U
+    G1 -- NÃO --> H[Monitorar Download na Pasta Local]
 
-    G1 -- NÃO: Página OK --> H[Aguardar e Monitorar Download na Pasta Local]
-    
-    H --> I{Validação 3: Timeout > 12 Tentativas?}
-    I -- Sim: Falha no Tempo --> I2[Status: Relatório Com Erro]
-    I2 --> I3[Fechar Navegador - Erro]
-    I3 --> U
-    
-    I -- Não --> J{Validação 4: Arquivo Novo sem .crdownload?}
-    J -- Ainda Baixando --> H
-    J -- Download Concluído --> K[Fechar Navegador - Sucesso]
+    H --> I{Timeout > 12 tentativas ou .crdownload?}
+    I -- Timeout --> I2[Fechar Navegador + Status Erro] --> U
+    I -- Concluído --> K[Fechar Navegador - Sucesso]
 
-    %% --- HIGIENIZAÇÃO E PROCESSAMENTO LOCAL ---
-    K --> L{Validação 5: Tipo de Salvamento = Substituição?}
-    L -- SIM --> M[Renomear Arquivo Local com Título Padrão]
-    M --> N
-    L -- NÃO --> N{Validação 6: Tamanho do Arquivo <= 6KB?}
-    
-    N -- Arquivo Vazio / Erro de Origem --> N2[Status: Arquivo Vazio + Limpar Pasta]
-    N2 --> U
-    
-    N -- Arquivo Íntegro --> O[Sanitizar Nome: Remover Acentos e Caracteres Especiais]
-    O --> P[Converter Arquivo para Base64 - Ação Nativa PAD]
-    P --> Q[Disparar Requisição HTTP POST para a Nuvem]
+    %% --- HIGIENIZAÇÃO ---
+    K --> L{Substituição?}
+    L -- SIM --> M[Renomear com Título Padrão] --> N
+    L -- NÃO --> N{Tamanho <= 6KB?}
+
+    N -- SIM: Vazio --> N2[Status: Arquivo Vazio + Limpar Pasta] --> U
+    N -- NÃO: Íntegro --> O[Sanitizar Nome + Converter Base64 Nativo]
+    O --> Q[HTTP POST para Nuvem]
 
     %% --- INTEGRAÇÃO NUVEM E FABRIC ---
-    Q -. "Payload (Base64 + Metadados)" .-> Cloud1
-    
     subgraph Nuvem ["Power Automate Cloud & Microsoft Fabric"]
-        Cloud1([Gatilho HTTP: Recebe Payload]) --> Cloud2["Decodificar: base64ToBinary(decodeUriComponent(...))"]
-        Cloud2 --> Cloud3[Ação HTTP: Método PUT no OneLake]
-        Cloud3 --> CloudAuth{Autenticação: Service Principal / Conta de Serviço}
-        CloudAuth -- Permissão de Escrita --> Cloud4[(Fabric OneLake / Lakehouse)]
+        direction TB
+        Cloud1([Gatilho HTTP]) --> Cloud2["base64ToBinary(decodeUriComponent(...))"]
+        Cloud2 --> Cloud3[HTTP PUT no OneLake - Service Principal]
+        Cloud3 --> Cloud4[(Fabric OneLake / Lakehouse)]
     end
-    
-    Q --> Q1{Retorno HTTP 200 OK?}
-    Q1 -- SIM --> R[Status: Concluído Com Êxito]
-    R --> S[Limpeza: Excluir Arquivo Local Temporário]
-    S --> U
-    Q1 -- NÃO: Falha na API --> Q2[Status: Erro no Envio Nuvem]
-    Q2 --> U
-    
-    U --> RLoop{Retornar ao Loop Ativo}
-    RLoop -- Modo Prioridade --> C2
-    RLoop -- Modo Padrão --> C3
+
+    Q -. "Payload Base64 + Metadados" .-> Cloud1
+
+    Q --> Q1{HTTP 200 OK?}
+    Q1 -- SIM --> R[Status: Concluído + Excluir Arquivo Local] --> U
+    Q1 -- NÃO --> Q2[Status: Erro no Envio Nuvem] --> U
+
+    U[Atualizar Status no SharePoint - PatchItem] --> FimLoop
 
     %% --- ESTILOS VISUAIS ---
     style A fill:#4CAF50,stroke:#388E3C,stroke-width:2px,color:#fff
-    style Z fill:#4CAF50,stroke:#388E3C,stroke-width:2px,color:#fff
+    style FimLoop fill:#4CAF50,stroke:#388E3C,stroke-width:2px,color:#fff
     style U fill:#2196F3,stroke:#1976D2,stroke-width:2px,color:#fff
     style Cloud4 fill:#FF9800,stroke:#F57C00,stroke-width:2px,color:#fff
     style Nuvem fill:#e3f2fd,stroke:#1565c0,stroke-width:2px
-    style CloudAuth fill:#fff3e0,stroke:#e65100,stroke-width:2px
 ```
 
 ---
